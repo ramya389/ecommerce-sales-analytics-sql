@@ -23,9 +23,6 @@ The database contains the following seven tables:
 6. **Payments** – Payment methods, amounts, and payment statuses.
 7. **Reviews** – Product ratings and customer reviews.
 
-### Entity Relationship Diagram
-
-![E-Commerce Database ER Diagram](images/er_diagram.png)
 
 ## Dataset
 

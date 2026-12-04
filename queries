@@ -1,0 +1,523 @@
+-- =====================================================================
+-- E-COMMERCE ANALYTICS | 03_queries.sql
+-- Run 01_schema.sql and 02_data.sql first.
+-- Convention: revenue = Delivered orders only (stated in each query).
+-- =====================================================================
+
+USE ecommerce_analytics;
+
+-- =====================================================================
+-- SECTION 1: BASIC SELECT
+-- =====================================================================
+
+SELECT product_name, price FROM products;
+
+SELECT * FROM products WHERE price > 5000;
+
+SELECT * FROM products WHERE price BETWEEN 1000 AND 10000;
+
+SELECT * FROM products ORDER BY price DESC;
+
+SELECT * FROM products WHERE product_name LIKE '%Samsung%';
+
+SELECT DISTINCT city FROM customers;
+
+SELECT * FROM products ORDER BY price DESC LIMIT 3;
+
+
+-- =====================================================================
+-- SECTION 2: AGGREGATES, GROUP BY, HAVING
+-- =====================================================================
+
+SELECT COUNT(*)   AS total_products,
+       AVG(price) AS average_price,
+       MAX(price) AS highest_price,
+       MIN(price) AS lowest_price
+FROM products;
+
+-- Products and average price per category (with names, not IDs)
+SELECT c.category_name,
+       COUNT(*)              AS total_products,
+       ROUND(AVG(p.price),2) AS average_price
+FROM products p
+JOIN categories c ON c.category_id = p.category_id
+GROUP BY c.category_id, c.category_name;
+
+-- Categories with more than 5 products
+SELECT c.category_name, COUNT(*) AS total_products
+FROM products p
+JOIN categories c ON c.category_id = p.category_id
+GROUP BY c.category_id, c.category_name
+HAVING COUNT(*) > 5;
+
+
+-- =====================================================================
+-- SECTION 3: JOINS
+-- =====================================================================
+
+-- 3.1 Customer + order (INNER JOIN)
+SELECT c.first_name, c.last_name, o.order_id, o.order_date, o.order_status
+FROM customers c
+JOIN orders o ON o.customer_id = c.customer_id
+ORDER BY o.order_date
+LIMIT 20;
+
+-- 3.2 Full order detail (4-table JOIN)
+SELECT o.order_id, c.first_name, p.product_name, oi.quantity, oi.unit_price
+FROM orders o
+JOIN customers c   ON c.customer_id = o.customer_id
+JOIN order_items oi ON oi.order_id   = o.order_id
+JOIN products p    ON p.product_id   = oi.product_id
+LIMIT 20;
+
+-- 3.3 Customers who never ordered (LEFT JOIN + IS NULL)
+SELECT c.customer_id, c.first_name, c.last_name
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.customer_id
+WHERE o.order_id IS NULL;
+
+-- 3.4 Products never ordered
+SELECT p.product_id, p.product_name
+FROM products p
+LEFT JOIN order_items oi ON oi.product_id = p.product_id
+WHERE oi.order_item_id IS NULL;
+
+-- 3.5 SELF JOIN: customers living in the same city (pairs)
+SELECT a.first_name AS customer_1, b.first_name AS customer_2, a.city
+FROM customers a
+JOIN customers b
+  ON a.city = b.city AND a.customer_id < b.customer_id
+LIMIT 20;
+
+
+-- =====================================================================
+-- SECTION 4: CORE BUSINESS METRICS  (Delivered orders only)
+-- =====================================================================
+
+-- 4.1 Total revenue
+SELECT SUM(oi.quantity * oi.unit_price) AS total_revenue
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.order_id
+WHERE o.order_status = 'Delivered';
+
+-- 4.2 Orders by status (with percentage)
+SELECT order_status,
+       COUNT(*) AS total_orders,
+       ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER (), 2) AS pct_of_orders
+FROM orders
+GROUP BY order_status;
+
+-- 4.3 Revenue by category
+SELECT c.category_name,
+       SUM(oi.quantity * oi.unit_price) AS category_revenue
+FROM orders o
+JOIN order_items oi ON oi.order_id   = o.order_id
+JOIN products p     ON p.product_id  = oi.product_id
+JOIN categories c   ON c.category_id = p.category_id
+WHERE o.order_status = 'Delivered'
+GROUP BY c.category_id, c.category_name
+ORDER BY category_revenue DESC;
+
+-- 4.4 Best-selling products (by quantity and revenue)
+SELECT p.product_name,
+       SUM(oi.quantity)                 AS units_sold,
+       SUM(oi.quantity * oi.unit_price) AS product_revenue
+FROM orders o
+JOIN order_items oi ON oi.order_id  = o.order_id
+JOIN products p     ON p.product_id = oi.product_id
+WHERE o.order_status = 'Delivered'
+GROUP BY p.product_id, p.product_name
+ORDER BY product_revenue DESC
+LIMIT 10;
+
+-- 4.5 Average order value (AOV)
+SELECT ROUND(AVG(order_total), 2) AS average_order_value
+FROM (
+    SELECT o.order_id, SUM(oi.quantity * oi.unit_price) AS order_total
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY o.order_id
+) AS order_summary;
+
+-- 4.6 Monthly orders and revenue  (FIX: uses YYYY-MM, not just MONTH())
+SELECT DATE_FORMAT(o.order_date, '%Y-%m')   AS order_month,
+       COUNT(DISTINCT o.order_id)           AS total_orders,
+       SUM(oi.quantity * oi.unit_price)     AS revenue
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.order_id
+WHERE o.order_status = 'Delivered'
+GROUP BY DATE_FORMAT(o.order_date, '%Y-%m')
+ORDER BY order_month;
+
+
+-- =====================================================================
+-- SECTION 5: WINDOW FUNCTIONS + CTEs  (the interview differentiators)
+-- =====================================================================
+
+-- 5.1 Top 3 products per category by revenue  (CTE + DENSE_RANK)
+WITH product_rev AS (
+    SELECT c.category_name, p.product_name,
+           SUM(oi.quantity * oi.unit_price) AS revenue
+    FROM order_items oi
+    JOIN orders o     ON o.order_id    = oi.order_id
+    JOIN products p   ON p.product_id  = oi.product_id
+    JOIN categories c ON c.category_id = p.category_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY c.category_name, p.product_name
+),
+ranked AS (
+    SELECT *, DENSE_RANK() OVER (PARTITION BY category_name ORDER BY revenue DESC) AS rnk
+    FROM product_rev
+)
+SELECT category_name, product_name, revenue, rnk
+FROM ranked
+WHERE rnk <= 3
+ORDER BY category_name, rnk;
+
+-- 5.2 Month-over-month revenue growth  (LAG)
+WITH monthly AS (
+    SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS ym,
+           SUM(oi.quantity * oi.unit_price)   AS revenue
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY DATE_FORMAT(o.order_date, '%Y-%m')
+),
+with_prev AS (
+    SELECT ym, revenue, LAG(revenue) OVER (ORDER BY ym) AS prev_revenue
+    FROM monthly
+)
+SELECT ym, revenue, prev_revenue,
+       ROUND((revenue - prev_revenue) / prev_revenue * 100, 2) AS mom_growth_pct
+FROM with_prev;
+
+-- 5.3 Running (cumulative) revenue by month  (SUM OVER)
+WITH monthly AS (
+    SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS ym,
+           SUM(oi.quantity * oi.unit_price)   AS revenue
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY DATE_FORMAT(o.order_date, '%Y-%m')
+)
+SELECT ym, revenue,
+       SUM(revenue) OVER (ORDER BY ym) AS running_total
+FROM monthly;
+
+-- 5.4 Order sequence per customer + days since previous order
+--     (ROW_NUMBER + LAG)  -> basis of repeat-purchase analysis
+SELECT customer_id, order_id, order_date,
+       ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date, order_id) AS order_number,
+       DATEDIFF(order_date,
+                LAG(order_date) OVER (PARTITION BY customer_id ORDER BY order_date, order_id)
+       ) AS days_since_prev_order
+FROM orders
+WHERE order_status = 'Delivered'
+ORDER BY customer_id, order_number
+LIMIT 30;
+
+-- 5.5 Second highest order value per customer  (classic interview question)
+WITH order_totals AS (
+    SELECT o.customer_id, o.order_id,
+           SUM(oi.quantity * oi.unit_price) AS order_total
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY o.customer_id, o.order_id
+),
+ranked AS (
+    SELECT *, DENSE_RANK() OVER (PARTITION BY customer_id ORDER BY order_total DESC) AS rnk
+    FROM order_totals
+)
+SELECT customer_id, order_id, order_total
+FROM ranked
+WHERE rnk = 2;
+
+-- 5.6 Top 3 spending customers in each city  (RANK)
+WITH cust_spend AS (
+    SELECT c.customer_id, c.first_name, c.city,
+           SUM(oi.quantity * oi.unit_price) AS total_spent
+    FROM customers c
+    JOIN orders o       ON o.customer_id = c.customer_id
+    JOIN order_items oi ON oi.order_id   = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY c.customer_id, c.first_name, c.city
+),
+ranked AS (
+    SELECT *, RANK() OVER (PARTITION BY city ORDER BY total_spent DESC) AS city_rank
+    FROM cust_spend
+)
+SELECT * FROM ranked WHERE city_rank <= 3 ORDER BY city, city_rank;
+
+-- 5.7 Best-selling product in each month  (ROW_NUMBER)
+WITH monthly_product AS (
+    SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS ym,
+           p.product_name,
+           SUM(oi.quantity) AS units
+    FROM orders o
+    JOIN order_items oi ON oi.order_id  = o.order_id
+    JOIN products p     ON p.product_id = oi.product_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY DATE_FORMAT(o.order_date, '%Y-%m'), p.product_name
+),
+ranked AS (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY ym ORDER BY units DESC, product_name) AS rn
+    FROM monthly_product
+)
+SELECT ym, product_name, units FROM ranked WHERE rn = 1 ORDER BY ym;
+
+-- 5.8 Pareto / ABC analysis: which products make 80% of revenue?
+WITH rev AS (
+    SELECT p.product_name, SUM(oi.quantity * oi.unit_price) AS revenue
+    FROM orders o
+    JOIN order_items oi ON oi.order_id  = o.order_id
+    JOIN products p     ON p.product_id = oi.product_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY p.product_id, p.product_name
+),
+cum AS (
+    SELECT product_name, revenue,
+           SUM(revenue) OVER (ORDER BY revenue DESC) AS running_rev,
+           SUM(revenue) OVER ()                      AS total_rev
+    FROM rev
+)
+SELECT product_name, revenue,
+       ROUND(running_rev / total_rev * 100, 2) AS cumulative_pct,
+       CASE WHEN running_rev / total_rev <= 0.80 THEN 'A (top 80%)'
+            WHEN running_rev / total_rev <= 0.95 THEN 'B'
+            ELSE 'C' END AS abc_class
+FROM cum
+ORDER BY revenue DESC;
+
+
+-- =====================================================================
+-- SECTION 6: CUSTOMER ANALYTICS
+-- =====================================================================
+
+-- 6.1 Customer segmentation: High / Medium / Low spenders (NTILE + CASE)
+WITH spend AS (
+    SELECT c.customer_id, c.first_name, c.last_name,
+           SUM(oi.quantity * oi.unit_price) AS total_spent
+    FROM customers c
+    JOIN orders o       ON o.customer_id = c.customer_id
+    JOIN order_items oi ON oi.order_id   = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY c.customer_id, c.first_name, c.last_name
+),
+tiles AS (
+    SELECT *, NTILE(3) OVER (ORDER BY total_spent DESC) AS tile FROM spend
+)
+SELECT customer_id, first_name, last_name, total_spent,
+       CASE tile WHEN 1 THEN 'High' WHEN 2 THEN 'Medium' ELSE 'Low' END AS segment
+FROM tiles
+ORDER BY total_spent DESC;
+
+-- 6.2 Repeat purchase rate
+SELECT COUNT(*)                                     AS total_buyers,
+       SUM(order_cnt > 1)                           AS repeat_buyers,
+       ROUND(SUM(order_cnt > 1) / COUNT(*) * 100, 2) AS repeat_purchase_rate_pct
+FROM (
+    SELECT customer_id, COUNT(*) AS order_cnt
+    FROM orders
+    WHERE order_status = 'Delivered'
+    GROUP BY customer_id
+) t;
+
+-- 6.3 Customer Lifetime Value (CLV) = total spend, orders, AOV, active span
+SELECT c.customer_id, c.first_name,
+       COUNT(DISTINCT o.order_id)                              AS total_orders,
+       SUM(oi.quantity * oi.unit_price)                        AS lifetime_value,
+       ROUND(SUM(oi.quantity * oi.unit_price)
+             / COUNT(DISTINCT o.order_id), 2)                  AS avg_order_value,
+       DATEDIFF(MAX(o.order_date), MIN(o.order_date))          AS active_days
+FROM customers c
+JOIN orders o       ON o.customer_id = c.customer_id
+JOIN order_items oi ON oi.order_id   = o.order_id
+WHERE o.order_status = 'Delivered'
+GROUP BY c.customer_id, c.first_name
+ORDER BY lifetime_value DESC
+LIMIT 10;
+
+-- 6.4 Churned customers: no delivered order in the last 60 days of data
+SELECT c.customer_id, c.first_name, c.city,
+       MAX(o.order_date) AS last_order_date,
+       DATEDIFF((SELECT MAX(order_date) FROM orders), MAX(o.order_date)) AS days_inactive
+FROM customers c
+JOIN orders o ON o.customer_id = c.customer_id
+WHERE o.order_status = 'Delivered'
+GROUP BY c.customer_id, c.first_name, c.city
+HAVING days_inactive > 60
+ORDER BY days_inactive DESC;
+
+-- 6.5 Cohort retention by registration month
+WITH cohort AS (
+    SELECT customer_id,
+           DATE_FORMAT(registration_date, '%Y-%m-01') AS cohort_month
+    FROM customers
+),
+cohort_size AS (
+    SELECT cohort_month, COUNT(*) AS cohort_customers
+    FROM cohort
+    GROUP BY cohort_month
+),
+activity AS (
+    SELECT DISTINCT customer_id,
+           DATE_FORMAT(order_date, '%Y-%m-01') AS active_month
+    FROM orders
+    WHERE order_status = 'Delivered'
+)
+SELECT c.cohort_month,
+       TIMESTAMPDIFF(MONTH, c.cohort_month, a.active_month) AS month_number,
+       cs.cohort_customers,
+       COUNT(DISTINCT a.customer_id)                        AS active_customers,
+       ROUND(COUNT(DISTINCT a.customer_id) / cs.cohort_customers * 100, 1) AS retention_pct
+FROM cohort c
+JOIN activity a      ON a.customer_id = c.customer_id
+JOIN cohort_size cs  ON cs.cohort_month = c.cohort_month
+GROUP BY c.cohort_month, month_number, cs.cohort_customers
+ORDER BY c.cohort_month, month_number;
+
+
+-- =====================================================================
+-- SECTION 7: OPERATIONS, PAYMENTS, REVIEWS
+-- =====================================================================
+
+-- 7.1 Cancellation rate by category
+SELECT c.category_name,
+       COUNT(DISTINCT o.order_id) AS total_orders,
+       COUNT(DISTINCT CASE WHEN o.order_status = 'Cancelled' THEN o.order_id END) AS cancelled_orders,
+       ROUND(COUNT(DISTINCT CASE WHEN o.order_status = 'Cancelled' THEN o.order_id END)
+             / COUNT(DISTINCT o.order_id) * 100, 2) AS cancellation_rate_pct
+FROM orders o
+JOIN order_items oi ON oi.order_id   = o.order_id
+JOIN products p     ON p.product_id  = oi.product_id
+JOIN categories c   ON c.category_id = p.category_id
+GROUP BY c.category_id, c.category_name
+ORDER BY cancellation_rate_pct DESC;
+
+-- 7.2 Average delivery time by city
+SELECT c.city,
+       COUNT(*)                                     AS delivered_orders,
+       ROUND(AVG(DATEDIFF(o.delivery_date, o.order_date)), 2) AS avg_delivery_days
+FROM orders o
+JOIN customers c ON c.customer_id = o.customer_id
+WHERE o.order_status = 'Delivered'
+GROUP BY c.city
+ORDER BY avg_delivery_days DESC;
+
+-- 7.3 Revenue and share by payment method
+SELECT payment_method,
+       COUNT(*)                                             AS payments,
+       SUM(amount)                                          AS total_amount,
+       ROUND(SUM(amount) * 100.0 / SUM(SUM(amount)) OVER (), 2) AS pct_share
+FROM payments
+WHERE payment_status = 'Paid'
+GROUP BY payment_method
+ORDER BY total_amount DESC;
+
+-- 7.4 Average rating vs revenue per product
+SELECT p.product_name,
+       ROUND(AVG(r.rating), 2) AS avg_rating,
+       COUNT(r.review_id)      AS review_count,
+       rev.revenue
+FROM products p
+JOIN reviews r ON r.product_id = p.product_id
+JOIN (
+    SELECT oi.product_id, SUM(oi.quantity * oi.unit_price) AS revenue
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY oi.product_id
+) rev ON rev.product_id = p.product_id
+GROUP BY p.product_id, p.product_name, rev.revenue
+ORDER BY avg_rating DESC;
+
+-- 7.5 Products frequently bought together (self join on order_items)
+SELECT p1.product_name AS product_a,
+       p2.product_name AS product_b,
+       COUNT(*)        AS times_bought_together
+FROM order_items a
+JOIN order_items b ON b.order_id = a.order_id AND a.product_id < b.product_id
+JOIN products p1   ON p1.product_id = a.product_id
+JOIN products p2   ON p2.product_id = b.product_id
+GROUP BY p1.product_name, p2.product_name
+ORDER BY times_bought_together DESC
+LIMIT 10;
+
+-- 7.6 Data quality check: payment amount should equal order total
+SELECT p.order_id, p.amount AS paid_amount,
+       SUM(oi.quantity * oi.unit_price) AS order_total
+FROM payments p
+JOIN order_items oi ON oi.order_id = p.order_id
+GROUP BY p.order_id, p.amount
+HAVING p.amount <> SUM(oi.quantity * oi.unit_price);   -- expect 0 rows
+
+
+-- =====================================================================
+-- SECTION 8: VIEWS AND STORED PROCEDURE (reusable reporting)
+-- =====================================================================
+
+CREATE OR REPLACE VIEW vw_order_revenue AS
+SELECT o.order_id, o.customer_id, o.order_date, o.order_status,
+       SUM(oi.quantity * oi.unit_price) AS order_revenue
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.order_id
+GROUP BY o.order_id, o.customer_id, o.order_date, o.order_status;
+
+CREATE OR REPLACE VIEW vw_customer_summary AS
+SELECT c.customer_id,
+       CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+       c.city,
+       COUNT(v.order_id)               AS delivered_orders,
+       COALESCE(SUM(v.order_revenue),0) AS lifetime_value
+FROM customers c
+LEFT JOIN vw_order_revenue v
+       ON v.customer_id = c.customer_id AND v.order_status = 'Delivered'
+GROUP BY c.customer_id, c.first_name, c.last_name, c.city;
+
+-- Using the views
+SELECT * FROM vw_customer_summary ORDER BY lifetime_value DESC LIMIT 10;
+
+DROP PROCEDURE IF EXISTS sp_monthly_sales_report;
+DELIMITER //
+CREATE PROCEDURE sp_monthly_sales_report(IN p_year INT)
+BEGIN
+    SELECT DATE_FORMAT(order_date, '%Y-%m') AS order_month,
+           COUNT(*)                         AS delivered_orders,
+           SUM(order_revenue)               AS revenue
+    FROM vw_order_revenue
+    WHERE order_status = 'Delivered'
+      AND order_date >= MAKEDATE(p_year, 1)
+      AND order_date <  MAKEDATE(p_year + 1, 1)
+    GROUP BY DATE_FORMAT(order_date, '%Y-%m')
+    ORDER BY order_month;
+END //
+DELIMITER ;
+
+CALL sp_monthly_sales_report(2026);
+
+
+-- =====================================================================
+-- SECTION 9: INDEXING AND QUERY OPTIMIZATION
+-- Run EXPLAIN, note the result, create the indexes, run EXPLAIN again.
+-- =====================================================================
+
+-- BEFORE
+EXPLAIN SELECT order_id FROM orders
+WHERE order_date BETWEEN '2026-06-01' AND '2026-06-30';
+
+EXPLAIN SELECT order_id FROM orders
+WHERE customer_id = 10 AND order_status = 'Delivered';
+
+-- CREATE INDEXES
+CREATE INDEX idx_orders_date          ON orders (order_date);
+CREATE INDEX idx_orders_cust_status   ON orders (customer_id, order_status);
+CREATE INDEX idx_payments_method      ON payments (payment_method, payment_status);
+
+-- AFTER (type should change from ALL to range/ref, rows scanned should drop)
+EXPLAIN SELECT order_id FROM orders
+WHERE order_date BETWEEN '2026-06-01' AND '2026-06-30';
+
+EXPLAIN SELECT order_id FROM orders
+WHERE customer_id = 10 AND order_status = 'Delivered';

@@ -1,0 +1,198 @@
+-- =====================================================================
+-- E-COMMERCE ANALYTICS | 02_data.sql
+-- Generates: 6 categories, 30 products, 200 customers, 1500 orders,
+--            ~3750 order items, 1500 payments, ~900 reviews
+-- Pure SQL (no Python). Deterministic, so everyone gets the same data.
+-- Run 01_schema.sql first.
+-- =====================================================================
+
+USE ecommerce_analytics;
+
+-- ---------------------------------------------------------------------
+-- Helper tables (dropped at the end)
+-- ---------------------------------------------------------------------
+CREATE TABLE digits (d INT);
+INSERT INTO digits VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+
+CREATE TABLE seq_numbers (n INT PRIMARY KEY);
+INSERT INTO seq_numbers
+SELECT n FROM (
+    SELECT a.d + b.d*10 + c.d*100 + e.d*1000 + 1 AS n
+    FROM digits a, digits b, digits c, digits e
+) x
+WHERE n <= 1500;
+
+-- ---------------------------------------------------------------------
+-- CATEGORIES
+-- ---------------------------------------------------------------------
+INSERT INTO categories (category_name, description, created_at) VALUES
+('Electronics',     'Electronic gadgets',              '2026-01-01'),
+('Clothing',        'Fashion and apparel',             '2026-01-01'),
+('Accessories',     'Mobile and computer accessories', '2026-01-01'),
+('Home Appliances', 'Household electronic products',   '2026-01-01'),
+('Books',           'Technical and self-help books',   '2026-01-01'),
+('Sports',          'Fitness and sports equipment',    '2026-01-01');
+
+-- ---------------------------------------------------------------------
+-- PRODUCTS (30)  -> product_id 1..30 in this order
+-- ---------------------------------------------------------------------
+INSERT INTO products (product_name, category_id, sku, price, product_description, created_at) VALUES
+-- Electronics (1)
+('iPhone 16',            1, 'ELEC001', 75000.00, 'Apple smartphone',        '2026-01-01'),
+('Samsung S25',          1, 'ELEC002', 82000.00, 'Samsung smartphone',      '2026-01-01'),
+('OnePlus 13',           1, 'ELEC003', 65000.00, 'OnePlus smartphone',      '2026-01-01'),
+('Sony WH-1000XM5',      1, 'ELEC004', 29990.00, 'Noise cancelling headphones', '2026-01-01'),
+('Dell Inspiron Laptop', 1, 'ELEC005', 58000.00, 'Everyday laptop',         '2026-01-01'),
+('boAt Smartwatch',      1, 'ELEC006',  2499.00, 'Fitness smartwatch',      '2026-01-01'),
+-- Clothing (2)
+('Nike Shoes',           2, 'CLTH001',  4500.00, 'Running shoes',           '2026-01-01'),
+('Levis Jeans',          2, 'CLTH002',  2999.00, 'Slim fit jeans',          '2026-01-01'),
+('Allen Solly Shirt',    2, 'CLTH003',  1599.00, 'Formal shirt',            '2026-01-01'),
+('Puma T-Shirt',         2, 'CLTH004',  1299.00, 'Sports t-shirt',          '2026-01-01'),
+('Adidas Track Pants',   2, 'CLTH005',  2199.00, 'Track pants',             '2026-01-01'),
+('Woodland Jacket',      2, 'CLTH006',  5499.00, 'Winter jacket',           '2026-01-01'),
+-- Accessories (3)
+('Wireless Mouse',       3, 'ACCS001',   899.00, 'Bluetooth mouse',         '2026-01-01'),
+('Keyboard',             3, 'ACCS002',  1200.00, 'Mechanical keyboard',     '2026-01-01'),
+('USB-C Cable',          3, 'ACCS003',   399.00, 'Fast charging cable',     '2026-01-01'),
+('Power Bank',           3, 'ACCS004',  1799.00, '20000 mAh power bank',    '2026-01-01'),
+('Laptop Bag',           3, 'ACCS005',  1499.00, '15 inch laptop bag',      '2026-01-01'),
+('Phone Case',           3, 'ACCS006',   499.00, 'Shockproof case',         '2026-01-01'),
+-- Home Appliances (4)
+('Mixer Grinder',        4, 'HOME001',  3500.00, 'Kitchen appliance',       '2026-01-01'),
+('Air Fryer',            4, 'HOME002',  6999.00, 'Digital air fryer',       '2026-01-01'),
+('Microwave Oven',       4, 'HOME003',  9500.00, '25L microwave',           '2026-01-01'),
+('Induction Cooktop',    4, 'HOME004',  2799.00, 'Induction stove',         '2026-01-01'),
+('Water Purifier',       4, 'HOME005', 12999.00, 'RO water purifier',       '2026-01-01'),
+('Ceiling Fan',          4, 'HOME006',  3200.00, 'Energy saving fan',       '2026-01-01'),
+-- Books (5)
+('Atomic Habits',        5, 'BOOK001',   499.00, 'Self-help book',          '2026-01-01'),
+('SQL Cookbook',         5, 'BOOK002',   899.00, 'SQL reference book',      '2026-01-01'),
+('Python Crash Course',  5, 'BOOK003',   749.00, 'Python beginner book',    '2026-01-01'),
+-- Sports (6)
+('Yoga Mat',             6, 'SPRT001',   799.00, 'Anti-slip yoga mat',      '2026-01-01'),
+('Cricket Bat',          6, 'SPRT002',  3499.00, 'English willow bat',      '2026-01-01'),
+('Dumbbell Set',         6, 'SPRT003',  2999.00, '20 kg dumbbell set',      '2026-01-01');
+
+-- ---------------------------------------------------------------------
+-- CUSTOMERS (200)
+-- ---------------------------------------------------------------------
+INSERT INTO customers (first_name, last_name, email, phone, city, state, registration_date)
+SELECT
+    fn,
+    ln,
+    CONCAT(LOWER(fn), '.', n, '@example.com'),
+    CONCAT('98', LPAD(n, 8, '0')),
+    ELT(ci, 'Chennai','Bangalore','Hyderabad','Mumbai','Delhi','Pune','Kolkata','Coimbatore'),
+    ELT(ci, 'Tamil Nadu','Karnataka','Telangana','Maharashtra','Delhi','Maharashtra','West Bengal','Tamil Nadu'),
+    DATE_ADD('2026-01-01', INTERVAL (n * 13) % 280 DAY)
+FROM (
+    SELECT n,
+           ELT(1 + (n % 10), 'Rahul','Priya','Arun','Sneha','Karthik','Divya','Vikram','Anitha','Suresh','Meena') AS fn,
+           ELT(1 + ((n * 3) % 8), 'Sharma','Kumar','Raj','Reddy','Das','Iyer','Nair','Singh') AS ln,
+           1 + (n % 8) AS ci
+    FROM seq_numbers
+    WHERE n <= 200
+) t
+ORDER BY n;
+
+-- ---------------------------------------------------------------------
+-- ORDERS (1500)  - repeat buyers are skewed on purpose (realistic)
+-- Order date is always on/after the customer's registration date.
+-- ---------------------------------------------------------------------
+INSERT INTO orders (customer_id, order_date, order_status, delivery_date)
+SELECT
+    customer_id,
+    order_date,
+    order_status,
+    CASE WHEN order_status = 'Delivered'
+         THEN DATE_ADD(order_date, INTERVAL 2 + (n % 6) DAY)
+    END
+FROM (
+    SELECT n, customer_id, order_date,
+           CASE
+               WHEN order_date < '2026-11-15' THEN IF(m < 88, 'Delivered', 'Cancelled')
+               WHEN m < 35 THEN 'Delivered'
+               WHEN m < 60 THEN 'Shipped'
+               WHEN m < 85 THEN 'Pending'
+               ELSE 'Cancelled'
+           END AS order_status
+    FROM (
+        SELECT s.n,
+               c.customer_id,
+               (s.n * 31) % 100 AS m,
+               DATE_ADD(c.registration_date,
+                        INTERVAL (s.n * 53) % (DATEDIFF('2026-11-30', c.registration_date) + 1) DAY) AS order_date
+        FROM seq_numbers s
+        JOIN customers c
+          ON c.customer_id = 1 + FLOOR(POW(((s.n * 7919) % 1000) / 1000, 1.5) * 200)
+    ) a
+) b
+ORDER BY n;
+
+-- ---------------------------------------------------------------------
+-- ORDER ITEMS (1 to 4 items per order, price copied from products)
+-- ---------------------------------------------------------------------
+INSERT INTO order_items (order_id, product_id, quantity, unit_price)
+SELECT
+    o.order_id,
+    p.product_id,
+    CASE WHEN p.price > 20000 THEN 1 ELSE 1 + ((o.order_id + kk.k) % 3) END,
+    p.price
+FROM orders o
+JOIN (SELECT 1 AS k UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4) kk
+  ON kk.k <= 1 + ((o.order_id * 7) % 4)
+JOIN products p
+  ON p.product_id = 1 + ((o.order_id * 3 + kk.k * 7) % 30);
+
+-- ---------------------------------------------------------------------
+-- PAYMENTS (one per order, amount = order total)
+-- ---------------------------------------------------------------------
+INSERT INTO payments (order_id, payment_method, amount, payment_status, payment_date)
+SELECT
+    o.order_id,
+    ELT(1 + (o.order_id % 4), 'UPI', 'Credit Card', 'Debit Card', 'COD'),
+    t.total,
+    CASE o.order_status
+        WHEN 'Cancelled' THEN 'Refunded'
+        WHEN 'Pending'   THEN 'Pending'
+        ELSE 'Paid'
+    END,
+    o.order_date
+FROM orders o
+JOIN (
+    SELECT order_id, SUM(quantity * unit_price) AS total
+    FROM order_items
+    GROUP BY order_id
+) t ON t.order_id = o.order_id;
+
+-- ---------------------------------------------------------------------
+-- REVIEWS (about 1 in 3 delivered items gets a review)
+-- ---------------------------------------------------------------------
+INSERT INTO reviews (product_id, customer_id, rating, review_date)
+SELECT
+    oi.product_id,
+    o.customer_id,
+    CAST(ELT(1 + ((oi.order_item_id * 11) % 10), 1, 2, 3, 3, 4, 4, 4, 5, 5, 5) AS UNSIGNED),
+    DATE_ADD(o.delivery_date, INTERVAL 3 DAY)
+FROM order_items oi
+JOIN orders o ON o.order_id = oi.order_id
+WHERE o.order_status = 'Delivered'
+  AND oi.order_item_id % 3 = 0;
+
+-- ---------------------------------------------------------------------
+-- Cleanup helper tables
+-- ---------------------------------------------------------------------
+DROP TABLE seq_numbers;
+DROP TABLE digits;
+
+-- ---------------------------------------------------------------------
+-- Sanity check
+-- ---------------------------------------------------------------------
+SELECT 'customers'   AS table_name, COUNT(*) AS row_count FROM customers   UNION ALL
+SELECT 'categories',  COUNT(*) FROM categories  UNION ALL
+SELECT 'products',    COUNT(*) FROM products    UNION ALL
+SELECT 'orders',      COUNT(*) FROM orders      UNION ALL
+SELECT 'order_items', COUNT(*) FROM order_items UNION ALL
+SELECT 'payments',    COUNT(*) FROM payments    UNION ALL
+SELECT 'reviews',     COUNT(*) FROM reviews;
